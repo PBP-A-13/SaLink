@@ -15,4 +15,5 @@ urlpatterns = [
     path('nebeng/pesan/', views.ride_messages, name='ride_messages'),
     path('nebeng/saya/', views.my_bookings, name='my_bookings'),
     path('nebeng/booking/<int:booking_id>/batal/', views.cancel_booking, name='cancel_booking'),
+    path()
 ]
