@@ -1,4 +1,4 @@
-from django.urls import path
+from django.urls import include, path
 from . import views
 
 app_name = 'saling_tebeng'
@@ -15,5 +15,5 @@ urlpatterns = [
     path('nebeng/pesan/', views.ride_messages, name='ride_messages'),
     path('nebeng/saya/', views.my_bookings, name='my_bookings'),
     path('nebeng/booking/<int:booking_id>/batal/', views.cancel_booking, name='cancel_booking'),
-    path()
+    path('api/', include('saling_tebeng.api_urls')),
 ]
