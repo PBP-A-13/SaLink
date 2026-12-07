@@ -768,14 +768,16 @@ def join_from_chat(request, schedule_id):
 
 @login_required
 def my_bookings(request):
+    status = request.GET.get("status", "")
     bookings = (
-        RideBooking.objects.filter(passenger=request.user)
+        RideBooking.objects.filter(passenger=request.user, status__icontains=status)
         .select_related(
             'ride_schedule__ride_offer__driver',
             'ride_schedule__ride_offer__vehicle',
         )
         .order_by('-booked_at')
     )
+
     return render(request, 'saling_tebeng/my_bookings.html', {'bookings': bookings})
 
 

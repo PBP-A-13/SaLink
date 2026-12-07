@@ -4,10 +4,11 @@ from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
 from django.utils import timezone
+from rest_framework.test import APITestCase
 
 from saling_beli.models import UserNotification
 
-from .models import RideOffer, RideSchedule, Vehicle
+from .models import RideBooking, RideOffer, RideSchedule, Vehicle
 
 
 class RideSearchTests(TestCase):
@@ -275,3 +276,66 @@ class RideSearchTests(TestCase):
         response = self.client.get(chat_url)
         self.assertEqual(response.json()['chats'][-1]['message'], 'Ya, masih ada.')
         self.assertFalse(response.json()['chats'][-1]['is_me'])
+
+
+class RideApiTests(APITestCase):
+    def create_schedule(self, driver, ride_date):
+        vehicle = Vehicle.objects.create(
+            owner=driver,
+            vehicle_type='motor',
+            brand='Honda',
+            model='Vario',
+            license_plate=f'{driver.username[:3]}-API',
+            capacity=2,
+        )
+        offer = RideOffer.objects.create(driver=driver, vehicle=vehicle)
+        return RideSchedule.objects.create(
+            ride_offer=offer,
+            date=ride_date,
+            departure_time='08:00',
+            origin='Stasiun UI',
+            destination='Perpusat UI',
+            available_seats=2,
+            total_seats=2,
+            price=5000,
+        )
+
+    def test_schedule_api_lists_active_schedules_and_validates_date_filter(self):
+        driver = User.objects.create_user(username='api_driver')
+        schedule = self.create_schedule(
+            driver,
+            timezone.localdate() + timedelta(days=1),
+        )
+        url = reverse('saling_tebeng:api-ride-schedule-list')
+
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data[0]['id'], schedule.id)
+
+        response = self.client.get(url, {'date': 'not-a-date'})
+        self.assertEqual(response.status_code, 400)
+        self.assertIn('date', response.data)
+
+    def test_booking_api_creates_booking_and_rejects_driver_booking_own_ride(self):
+        driver = User.objects.create_user(username='api_driver_booking')
+        passenger = User.objects.create_user(username='api_passenger')
+        schedule = self.create_schedule(
+            driver,
+            timezone.localdate() + timedelta(days=1),
+        )
+        url = reverse('saling_tebeng:api-ride-booking-list')
+        payload = {
+            'ride_schedule_id': schedule.id,
+            'ride_date': schedule.date.isoformat(),
+            'seats': 1,
+        }
+
+        self.client.force_authenticate(user=passenger)
+        response = self.client.post(url, payload, format='json')
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.data['passenger'], passenger.username)
+
+        self.client.force_authenticate(user=driver)
+        response = self.client.post(url, payload, format='json')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(RideBooking.objects.count(), 1)
