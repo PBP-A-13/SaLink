@@ -122,3 +122,15 @@ def profile_api(request):
         serializer.errors,
         status=status.HTTP_400_BAD_REQUEST,
     )
+
+@api_view(['DELETE'])
+@authentication_classes([TokenAuthentication])
+@permission_classes([IsAuthenticated])
+def delete_account_api(request):
+    user = request.user
+    user.delete()
+
+    return Response(
+        {'message': 'Akun berhasil dihapus.'},
+        status=status.HTTP_200_OK,
+    )
