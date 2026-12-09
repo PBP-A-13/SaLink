@@ -132,3 +132,94 @@ class SalingPinjamTwoWayHandoverTests(TestCase):
             format='json'
         )
         self.assertEqual(resp.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_item_list_marks_items_unavailable_on_selected_date(self):
+        booked = BorrowItem.objects.create(
+            owner=self.owner,
+            name='Tripod',
+            description='Tripod kamera',
+            status=BorrowItem.Status.AVAILABLE,
+        )
+        selected = date.today() + timedelta(days=2)
+        BorrowRequest.objects.create(
+            item=booked,
+            borrower=self.borrower,
+            start_date=selected,
+            end_date=selected + timedelta(days=1),
+            status=BorrowRequest.Status.APPROVED,
+        )
+
+        response = self.client_stranger.get(
+            '/saling-pinjam/api/items/',
+            {'date': selected.isoformat()},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        items = {item['id']: item for item in response.data['data']}
+        self.assertFalse(items[str(booked.id)]['is_available_on_selected_date'])
+        self.assertTrue(items[str(self.item.id)]['is_available_on_selected_date'])
+
+    def test_item_detail_returns_end_dates_before_next_booking(self):
+        start = date.today() + timedelta(days=1)
+        BorrowRequest.objects.create(
+            item=self.item,
+            borrower=self.borrower,
+            start_date=start + timedelta(days=3),
+            end_date=start + timedelta(days=4),
+            status=BorrowRequest.Status.APPROVED,
+        )
+
+        response = self.client_stranger.get(
+            f'/saling-pinjam/api/items/{self.item.id}/',
+            {'start_date': start.isoformat()},
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        options = response.data['data']['end_date_options']
+        self.assertEqual(
+            [option['value'] for option in options],
+            [
+                start.isoformat(),
+                (start + timedelta(days=1)).isoformat(),
+                (start + timedelta(days=2)).isoformat(),
+            ],
+        )
+
+    def test_item_cannot_be_deleted_while_approved_or_ongoing(self):
+        BorrowRequest.objects.create(
+            item=self.item,
+            borrower=self.borrower,
+            start_date=date.today(),
+            end_date=date.today() + timedelta(days=1),
+            status=BorrowRequest.Status.APPROVED,
+        )
+
+        response = self.client_owner.post(
+            f'/saling-pinjam/api/items/{self.item.id}/delete/',
+            {},
+            format='json',
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_409_CONFLICT)
+        self.assertTrue(BorrowItem.objects.filter(id=self.item.id).exists())
+
+    def test_borrower_cannot_create_duplicate_active_request_for_item(self):
+        payload = {
+            'start_date': date.today().isoformat(),
+            'end_date': (date.today() + timedelta(days=1)).isoformat(),
+        }
+
+        first = self.client_borrower.post(
+            f'/saling-pinjam/api/items/{self.item.id}/request/',
+            payload,
+            format='json',
+        )
+        second = self.client_borrower.post(
+            f'/saling-pinjam/api/items/{self.item.id}/request/',
+            payload,
+            format='json',
+        )
+
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(second.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(BorrowRequest.objects.filter(item=self.item).count(), 1)

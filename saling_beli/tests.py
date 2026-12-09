@@ -5,9 +5,10 @@ from unittest import mock
 from django.contrib.auth.models import User
 from django.core.files.storage import FileSystemStorage
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import Client, TestCase
 from django.urls import reverse
 from PIL import Image
+from rest_framework.authtoken.models import Token
 
 from .models import (
 	Conversation,
@@ -75,6 +76,72 @@ class ListingApiTests(TestCase):
 		self.assertEqual(response.status_code, 200)
 		self.assertNotIn('payout_account_number', response.json()[0])
 		self.assertNotIn('payout_account_name', response.json()[0])
+
+	def test_listing_detail_includes_private_data_for_token_users_only(self):
+		item = ItemListing.objects.create(
+			user=self.user,
+			title='Desk',
+			description='Study desk',
+			price=20000,
+			payout_method='BCA',
+			payout_account_name='Seller Name',
+			payout_account_number='1234567890',
+		)
+		buyer = User.objects.create_user(username='buyer', password='test-password')
+		offer = PriceOffer.objects.create(item=item, buyer=buyer, offered_price=15000)
+		order = TransactionOrder.objects.create(
+			item=item,
+			buyer=buyer,
+			seller=self.user,
+			agreed_price=15000,
+		)
+
+		anonymous_response = self.client.get(
+			reverse('saling_beli:listing-detail', args=[item.id]),
+		)
+		token = Token.objects.create(user=buyer)
+		token_response = self.client.get(
+			reverse('saling_beli:listing-detail', args=[item.id]),
+			HTTP_AUTHORIZATION=f'Token {token.key}',
+		)
+
+		self.assertEqual(anonymous_response.status_code, 200)
+		self.assertNotIn('payout_account_number', anonymous_response.json())
+		self.assertNotIn('offers', anonymous_response.json())
+		self.assertNotIn('orders', anonymous_response.json())
+		self.assertEqual(token_response.status_code, 200)
+		self.assertEqual(token_response.json()['payout_account_number'], '1234567890')
+		self.assertEqual(token_response.json()['offers'][0]['id'], str(offer.id))
+		self.assertEqual(token_response.json()['orders'][0]['id'], str(order.id))
+
+	def test_mobile_token_can_create_update_and_delete_listing_without_csrf_cookie(self):
+		token = Token.objects.create(user=self.user)
+		client = Client(enforce_csrf_checks=True)
+		headers = {'HTTP_AUTHORIZATION': f'Token {token.key}'}
+
+		create_response = client.post(
+			reverse('saling_beli:listing-create'),
+			data=json.dumps({'title': 'Lamp', 'description': 'Desk lamp', 'is_free': True}),
+			content_type='application/json',
+			**headers,
+		)
+		listing_id = create_response.json()['id']
+		update_response = client.patch(
+			reverse('saling_beli:listing-update', args=[listing_id]),
+			data=json.dumps({'title': 'Reading lamp'}),
+			content_type='application/json',
+			**headers,
+		)
+		delete_response = client.delete(
+			reverse('saling_beli:listing-delete', args=[listing_id]),
+			**headers,
+		)
+
+		self.assertEqual(create_response.status_code, 201)
+		self.assertEqual(update_response.status_code, 200)
+		self.assertEqual(update_response.json()['title'], 'Reading lamp')
+		self.assertEqual(delete_response.status_code, 204)
+		self.assertFalse(ItemListing.objects.filter(pk=listing_id).exists())
 
 	def test_paid_listing_requires_payment_destination(self):
 		self.client.force_login(self.user)
@@ -189,6 +256,30 @@ class OrderFlowTests(TestCase):
 			data=json.dumps(payload),
 			content_type='application/json',
 		)
+
+	def test_mobile_token_can_send_offer_and_seller_can_respond_without_csrf_cookie(self):
+		client = Client(enforce_csrf_checks=True)
+		buyer_token = Token.objects.create(user=self.buyer)
+		seller_token = Token.objects.create(user=self.seller)
+
+		make_response = client.post(
+			self.offer_url,
+			data=json.dumps({'offered_price': 75000, 'note': 'Boleh kurang?'}),
+			content_type='application/json',
+			HTTP_AUTHORIZATION=f'Token {buyer_token.key}',
+		)
+		offer_id = make_response.json()['offer_id']
+		respond_response = client.post(
+			reverse('saling_beli:respond-offer', args=[offer_id]),
+			data=json.dumps({'action': 'accept'}),
+			content_type='application/json',
+			HTTP_AUTHORIZATION=f'Token {seller_token.key}',
+		)
+
+		self.assertEqual(make_response.status_code, 200)
+		self.assertEqual(respond_response.status_code, 200)
+		self.assertEqual(PriceOffer.objects.get(pk=offer_id).status, PriceOffer.OfferStatus.ACCEPTED)
+		self.assertEqual(TransactionOrder.objects.filter(item=self.item).count(), 1)
 
 	def test_accept_offer_creates_order_and_reserves_item(self):
 		_, offer = self._make_offer()
@@ -473,6 +564,41 @@ class ChatThreadTests(TestCase):
 
 		self.assertEqual(response.status_code, 400)
 		self.assertEqual(Conversation.objects.count(), 0)
+
+	def test_mobile_token_chat_load_and_send_uses_selected_buyer_thread(self):
+		client = Client(enforce_csrf_checks=True)
+		buyer_token = Token.objects.create(user=self.buyer_a)
+		seller_token = Token.objects.create(user=self.seller)
+
+		buyer_response = client.post(
+			self.chat_url,
+			data=json.dumps({'message': 'Halo, masih ada?'}),
+			content_type='application/json',
+			HTTP_AUTHORIZATION=f'Token {buyer_token.key}',
+		)
+		seller_load = client.get(
+			self.chat_url,
+			HTTP_AUTHORIZATION=f'Token {seller_token.key}',
+		)
+		seller_reply = client.post(
+			self.chat_url,
+			data=json.dumps({
+				'message': 'Masih ada.',
+				'peer': str(self.buyer_a.id),
+			}),
+			content_type='application/json',
+			HTTP_AUTHORIZATION=f'Token {seller_token.key}',
+		)
+
+		self.assertEqual(buyer_response.status_code, 200)
+		self.assertEqual(seller_load.status_code, 200)
+		self.assertTrue(seller_load.json()['is_seller'])
+		self.assertEqual(seller_load.json()['threads'][0]['buyer_id'], self.buyer_a.id)
+		self.assertEqual(seller_reply.status_code, 200)
+		self.assertEqual(
+			ItemChatMessage.objects.get(sender=self.seller).recipient,
+			self.buyer_a,
+		)
 
 	def test_chat_rejects_non_object_json_without_server_error(self):
 		self.client.force_login(self.buyer_a)

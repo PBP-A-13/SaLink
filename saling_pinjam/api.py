@@ -26,7 +26,13 @@ from .serializers import (
     BorrowRequestSerializer,
     StatusUpdateSerializer,
 )
-from .views import ACTIVE_STATUSES, ALLOWED_TRANSITIONS, MAX_ACTIVE_BORROWS, parse_date
+from .views import (
+    ACTIVE_STATUSES,
+    ALLOWED_TRANSITIONS,
+    MAX_ACTIVE_BORROWS,
+    end_date_options,
+    parse_date,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -112,6 +118,26 @@ class ItemListCreateView(PinjamAPIView):
             qs = qs.filter(category=category)
 
         data = BorrowItemSerializer(qs, many=True, context=self.serializer_context()).data
+        selected_date_value = request.GET.get('date')
+        if selected_date_value:
+            selected_date = parse_date(selected_date_value)
+            if selected_date is None:
+                return gagal('Format tanggal tidak valid (YYYY-MM-DD).')
+            booked_ids = {
+                str(item_id)
+                for item_id in
+                BorrowRequest.objects.filter(
+                    status__in=BOOKED_STATUSES,
+                    start_date__lte=selected_date,
+                    end_date__gte=selected_date,
+                ).values_list('item_id', flat=True)
+            }
+            for item_data in data:
+                item_data['is_available_on_selected_date'] = (
+                    item_data['status'] != BorrowItem.Status.UNAVAILABLE
+                    and not item_data['is_owner']
+                    and item_data['id'] not in booked_ids
+                )
         return sukses(data)
 
     def post(self, request):
@@ -135,7 +161,28 @@ class ItemDetailView(PinjamAPIView):
         item = cari_barang(id)
         if item is None:
             return gagal('Barang tidak ditemukan.', http.HTTP_404_NOT_FOUND)
-        return sukses(BorrowItemSerializer(item, context=self.serializer_context()).data)
+        data = BorrowItemSerializer(item, context=self.serializer_context()).data
+        start_value = request.GET.get('start_date')
+        if start_value:
+            start = parse_date(start_value)
+            if start is None:
+                return gagal('Format tanggal tidak valid (YYYY-MM-DD).')
+            if start < date.today() or conflicting_bookings(item, start, start).exists():
+                options = []
+            else:
+                next_booking_start = (
+                    BorrowRequest.objects.filter(
+                        item=item,
+                        status__in=BOOKED_STATUSES,
+                        start_date__gt=start,
+                    )
+                    .order_by('start_date')
+                    .values_list('start_date', flat=True)
+                    .first()
+                )
+                options = end_date_options(item, start, next_booking_start)
+            data['end_date_options'] = options
+        return sukses(data)
 
 
 class ItemUpdateView(PinjamAPIView):
@@ -170,6 +217,12 @@ class ItemDeleteView(PinjamAPIView):
         if item.owner != request.user:
             return gagal('Kamu bukan pemilik barang ini.', http.HTTP_403_FORBIDDEN)
 
+        if item.requests.filter(status__in=BOOKED_STATUSES).exists():
+            return gagal(
+                'Barang belum bisa dihapus karena sedang dipinjam atau sudah disetujui untuk dipinjam.',
+                http.HTTP_409_CONFLICT,
+            )
+
         nama = item.name
         item.delete()
         return sukses(message=f'Barang "{nama}" berhasil dihapus.')
@@ -190,6 +243,13 @@ class BorrowCreateView(PinjamAPIView):
             return gagal('Tidak bisa meminjam barang milik sendiri.')
         if item.status != BorrowItem.Status.AVAILABLE:
             return gagal('Barang sedang tidak tersedia untuk dipinjam.')
+
+        if BorrowRequest.objects.filter(
+            item=item,
+            borrower=request.user,
+            status__in=ACTIVE_STATUSES,
+        ).exists():
+            return gagal('Kamu sudah punya pengajuan aktif untuk barang ini.')
 
         active_count = BorrowRequest.objects.filter(
             borrower=request.user, status__in=ACTIVE_STATUSES
