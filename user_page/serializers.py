@@ -16,9 +16,18 @@ class RegisterSerializer(serializers.ModelSerializer):
         model = User
         fields = ['username', 'email', 'password']
 
-    def validate_password(self, value):
-        validate_password(value)
-        return value
+    def validate(self, attrs):
+        user = User(
+            username=attrs.get('username', ''),
+            email=attrs.get('email', ''),
+        )
+
+        validate_password(
+            attrs['password'],
+            user=user,
+        )
+
+        return attrs
 
     def create(self, validated_data):
         user = User.objects.create_user(
