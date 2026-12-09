@@ -14,8 +14,22 @@ from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
 from PIL import Image, UnidentifiedImageError
+from rest_framework.authtoken.models import Token
+
+
+def _auth_token_user(request):
+	"""Authenticate DRF Token header for mobile API requests."""
+	if request.user.is_authenticated:
+		return
+	auth = request.META.get('HTTP_AUTHORIZATION', '')
+	if auth.startswith('Token '):
+		key = auth.split(' ', 1)[1].strip()
+		token = Token.objects.select_related('user').filter(key=key).first()
+		if token and token.user.is_active:
+			request.user = token.user
 
 from .forms import ItemListingForm
 from .models import (
@@ -80,6 +94,7 @@ def _listing_data(listing):
 	return {
 		'id': str(listing.id),
 		'user_id': listing.user_id,
+		'seller_username': listing.user.username,
 		'title': listing.title,
 		'description': listing.description,
 		'category': listing.category,
@@ -408,11 +423,13 @@ def item_detail(request, listing_id):
 	return render(request, 'saling_beli/saling-beli-detail.html', context)
 
 
+@csrf_exempt
 @require_http_methods(['POST'])
 def make_offer(request, listing_id):
 	"""
 	Mengajukan penawaran harga (nego) terhadap barang.
 	"""
+	_auth_token_user(request)
 	if not request.user.is_authenticated:
 		return JsonResponse({'error': 'Silakan login terlebih dahulu untuk menawar harga.'}, status=401)
 
@@ -587,11 +604,13 @@ def respond_offer(request, offer_id):
 	return JsonResponse({'error': 'Aksi tidak valid (gunakan accept atau reject).'}, status=400)
 
 
+@csrf_exempt
 @require_http_methods(['POST'])
 def create_order(request, listing_id):
 	"""
 	Membuat pesanan langsung (Buy Now) dengan harga normal barang.
 	"""
+	_auth_token_user(request)
 	if not request.user.is_authenticated:
 		return JsonResponse({'error': 'Silakan login untuk memesan barang.'}, status=401)
 
@@ -671,11 +690,13 @@ def create_order(request, listing_id):
 	})
 
 
+@csrf_exempt
 @require_http_methods(['POST'])
 def update_order_stage(request, order_id):
 	"""
 	Memperbarui tahapan status transaksi / tracker COD dan mengirimkan notifikasi.
 	"""
+	_auth_token_user(request)
 	if not request.user.is_authenticated:
 		return JsonResponse({'error': 'Authentication required.'}, status=401)
 
@@ -974,12 +995,14 @@ def upload_item_image(request, listing_id):
 # Chat & Realtime In-App Notification Views
 # ==========================================
 
+@csrf_exempt
 @require_http_methods(['GET', 'POST'])
 def item_chats(request, listing_id):
 	"""
 	Riwayat chat atau kirim pesan baru. Satu thread per pasangan barang-pembeli.
 	Penjual wajib menyertakan peer (id pembeli) untuk memilih thread.
 	"""
+	_auth_token_user(request)
 	if not request.user.is_authenticated:
 		return JsonResponse({'error': 'Silakan login untuk menggunakan fitur chat.'}, status=401)
 
