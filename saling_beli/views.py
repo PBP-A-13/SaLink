@@ -496,11 +496,13 @@ def make_offer(request, listing_id):
 
 
 @require_http_methods(['POST'])
+@csrf_exempt
 def respond_offer(request, offer_id):
 	"""
 	Penjual menerima atau menolak penawaran harga.
 	Jika diterima, otomatis membuat TransactionOrder dengan harga yang disepakati.
 	"""
+	_auth_token_user(request)
 	if not request.user.is_authenticated:
 		return JsonResponse({'error': 'Authentication required.'}, status=401)
 
@@ -868,11 +870,13 @@ def listings_json(request):
 
 
 @require_http_methods(['POST'])
+@csrf_exempt
 def listing_create(request):
 	return _create_listing(request)
 
 
 def _create_listing(request):
+	_auth_token_user(request)
 	if not request.user.is_authenticated:
 		return JsonResponse({'error': 'Authentication required.'}, status=401)
 
@@ -891,12 +895,15 @@ def _create_listing(request):
 
 
 @require_http_methods(['PUT', 'PATCH'])
+@csrf_exempt
 def listing_update(request, listing_id):
 	return _update_listing(request, listing_id)
 
 
 @require_http_methods(['DELETE'])
+@csrf_exempt
 def listing_delete(request, listing_id):
+	_auth_token_user(request)
 	if not request.user.is_authenticated:
 		return JsonResponse({'error': 'Authentication required.'}, status=401)
 
@@ -911,8 +918,53 @@ def listing_delete(request, listing_id):
 @require_http_methods(['GET', 'PUT', 'PATCH', 'DELETE'])
 def listing_detail(request, listing_id):
 	if request.method == 'GET':
+		_auth_token_user(request)
 		listing = get_object_or_404(ItemListing, pk=listing_id)
-		return JsonResponse(_listing_data(listing))
+		data = _listing_data(listing)
+		if request.user.is_authenticated:
+			if request.user == listing.user or not listing.is_free:
+				data.update({
+					'payout_method': listing.payout_method,
+					'payout_account_name': listing.payout_account_name,
+					'payout_account_number': listing.payout_account_number,
+				})
+
+			orders = listing.orders.filter(
+				Q(seller=request.user) | Q(buyer=request.user)
+			).select_related('buyer', 'seller')
+			data['orders'] = [
+				{
+					'id': str(order.id),
+					'buyer_id': order.buyer_id,
+					'seller_id': order.seller_id,
+					'buyer_username': order.buyer.username,
+					'seller_username': order.seller.username,
+					'agreed_price': str(order.agreed_price),
+					'stage': order.stage,
+					'stage_display': order.get_stage_display(),
+					'payment_proof_note': order.payment_proof_note,
+					'cod_meeting_time': order.cod_meeting_time,
+					'buyer_confirmed': order.buyer_confirmed_at is not None,
+					'seller_confirmed': order.seller_confirmed_at is not None,
+				}
+				for order in orders
+			]
+
+			offers = listing.offers.select_related('buyer')
+			if request.user != listing.user:
+				offers = offers.filter(buyer=request.user)
+			data['offers'] = [
+				{
+					'id': str(offer.id),
+					'buyer_id': offer.buyer_id,
+					'buyer_username': offer.buyer.username,
+					'offered_price': str(offer.offered_price),
+					'note': offer.note,
+					'status': offer.status,
+				}
+				for offer in offers
+			]
+		return JsonResponse(data)
 
 	if request.method == 'DELETE':
 		return listing_delete(request, listing_id)
@@ -921,6 +973,7 @@ def listing_detail(request, listing_id):
 
 
 def _update_listing(request, listing_id):
+	_auth_token_user(request)
 	if not request.user.is_authenticated:
 		return JsonResponse({'error': 'Authentication required.'}, status=401)
 
@@ -1041,6 +1094,7 @@ def item_chats(request, listing_id):
 				'threads': threads,
 				'peer': None,
 				'error': error,
+				'is_seller': request.user == item.user,
 			})
 
 		chats = conversation.messages.select_related('sender').order_by('created_at')
@@ -1067,6 +1121,7 @@ def item_chats(request, listing_id):
 			'threads': threads,
 			'peer': peer,
 			'conversation_id': str(conversation.id),
+			'is_seller': request.user == item.user,
 		})
 
 	# POST: Kirim pesan
