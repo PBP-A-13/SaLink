@@ -64,15 +64,16 @@
     animation: sp-fade .8s ease .2s forwards;
   }
 
-  /* ---------- Ikon rantai (link) ---------- */
-  .sp-chain {
-    width: clamp(54px, 9vw, 78px);
-    height: auto;
-    overflow: visible;
-    opacity: 0;
-    transform: scale(.6) rotate(-35deg);
-    animation: sp-chain-in .6s cubic-bezier(.2, 1.3, .4, 1) 1.0s forwards;
-  }
+     /* ---------- Ikon love + jabat tangan ---------- */
+    .sp-chain {
+        width: clamp(58px, 9.5vw, 84px);
+        height: auto;
+        overflow: visible;
+        opacity: 0;
+        transform: scale(.6);
+        animation: sp-chain-in .6s cubic-bezier(.2, 1.3, .4, 1) 1.0s forwards;
+    }
+
   .sp-chain path {
     fill: none;
     stroke: var(--sp-accent);
@@ -210,11 +211,9 @@
 
 <!-- 2) Markup -->
 <div id="splash" role="presentation" aria-hidden="true">
-  <svg class="sp-chain" viewBox="0 0 80 44" aria-hidden="true">
-    <path d="M30 6 H16 a16 16 0 0 0 0 32 H30" />
-    <path d="M50 6 H64 a16 16 0 0 1 0 32 H50" />
-    <path d="M26 22 H54" />
-  </svg>
+    <svg class="sp-chain" viewBox="0 0 320 282" aria-hidden="true">
+        <path fill="#CC6F00" stroke="none" style="fill:#CC6F00;stroke:none;stroke-dasharray:none;animation:none" fill-rule="evenodd" d="M126 280C115 275 110 260 115 249C118 244 118 243 114 246C111 247 101 247 97 246C83 240 79 226 87 210C87 209 86 210 84 210C80 212 71 213 67 211C59 208 52 199 52 191C52 181 53 180 91 142L126 107L137 117C153 133 164 137 179 135C201 131 215 114 214 92C213 77 210 72 191 53L176 38L184 31C194 22 202 17 210 13C255-5 304 19 318 66C320 75 320 96 318 105C315 114 310 125 305 132C301 137 283 155 276 161C274 162 273 161 261 149C245 134 242 133 230 133C222 134 216 136 210 141C206 145 201 155 201 160C201 163 201 163 195 164C182 166 173 177 170 190C170 194 170 194 165 194C149 197 137 214 140 230C142 238 145 243 155 254L165 264L156 272C144 282 136 285 126 280ZM192 263C187 260 159 231 158 227C157 217 167 209 177 214C180 216 205 241 207 245C214 255 203 267 192 263ZM222 232C219 230 192 203 190 200C185 190 196 178 206 183C209 185 237 212 239 215C244 225 232 237 222 232ZM255 202C252 202 223 173 220 168C216 159 226 148 236 152C240 154 269 183 270 187C273 195 265 204 255 202ZM32 144C24 135 16 126 14 124C-30 59 35-22 108 6C121 10 128 16 161 50C192 81 193 82 195 87C200 106 181 123 163 115C161 114 152 106 143 96L127 80L87 120L47 159L32 144Z"/>
+    </svg>
 
   <div class="sp-word" aria-hidden="true">
     <span class="sp-sa">Sa</span><span class="sp-link">Link</span>
