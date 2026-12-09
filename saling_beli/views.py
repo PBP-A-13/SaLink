@@ -9,7 +9,7 @@ from django.contrib.auth.models import User
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 from django.http import HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -105,9 +105,6 @@ def _listing_data(listing):
 		'image': listing.image.url if listing.image else None,
 		'display_image': listing.display_image,
 		'pickup_location': listing.pickup_location,
-		'payout_method': listing.payout_method,
-		'payout_account_name': listing.payout_account_name,
-		'payout_account_number': listing.payout_account_number,
 		'status': listing.status,
 		'created_at': listing.created_at.isoformat(),
 		'updated_at': listing.updated_at.isoformat(),
@@ -1191,6 +1188,73 @@ def item_chats(request, listing_id):
 			'username': recipient.username,
 		},
 	})
+
+
+@csrf_exempt
+@require_http_methods(['GET'])
+def user_activity(request):
+	"""Riwayat transaksi dan percakapan milik pengguna untuk aplikasi mobile."""
+	_auth_token_user(request)
+	if not request.user.is_authenticated:
+		return JsonResponse({'error': 'Silakan login untuk melihat riwayat.'}, status=401)
+
+	orders = (
+		TransactionOrder.objects
+		.filter(Q(buyer=request.user) | Q(seller=request.user))
+		.select_related('item', 'buyer', 'seller')
+		.order_by('-created_at')
+	)
+	order_data = [
+		{
+			'id': str(order.id),
+			'buyer_id': order.buyer_id,
+			'seller_id': order.seller_id,
+			'buyer_username': order.buyer.username,
+			'seller_username': order.seller.username,
+			'agreed_price': str(order.agreed_price),
+			'stage': order.stage,
+			'stage_display': order.get_stage_display(),
+			'payment_proof_note': order.payment_proof_note,
+			'cod_meeting_time': order.cod_meeting_time,
+			'buyer_confirmed': order.buyer_confirmed_at is not None,
+			'seller_confirmed': order.seller_confirmed_at is not None,
+			'is_buyer': order.buyer_id == request.user.pk,
+			'item': _listing_data(order.item),
+		}
+		for order in orders
+	]
+
+	last_message = ItemChatMessage.objects.filter(
+		conversation_id=OuterRef('pk'),
+	).order_by('-created_at').values('message')[:1]
+	conversations = (
+		Conversation.objects
+		.filter(Q(buyer=request.user) | Q(seller=request.user))
+		.select_related('item', 'buyer', 'seller')
+		.annotate(last_message=Subquery(last_message))
+		.order_by('-updated_at')
+	)
+	chat_data = [
+		{
+			'id': str(conversation.id),
+			'peer_id': (
+				conversation.seller_id
+				if conversation.buyer_id == request.user.pk
+				else conversation.buyer_id
+			),
+			'peer_username': (
+				conversation.seller.username
+				if conversation.buyer_id == request.user.pk
+				else conversation.buyer.username
+			),
+			'is_seller': conversation.seller_id == request.user.pk,
+			'last_message': conversation.last_message or '',
+			'updated_at': conversation.updated_at.isoformat(),
+			'item': _listing_data(conversation.item),
+		}
+		for conversation in conversations
+	]
+	return JsonResponse({'orders': order_data, 'chats': chat_data})
 
 
 @require_http_methods(['GET'])
