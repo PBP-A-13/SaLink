@@ -18,7 +18,7 @@ DRIVER_PROFILES = [
     ('mobil', 'Toyota', 'Agya', 8),
 ]
 SEED_USERNAMES = [
-    f'seed_nebeng_driver_{driver_number:02d}'
+    f'user_{driver_number:02d}'
     for driver_number in range(1, 11)
 ]
 SEED_LICENSE_PLATES = [
