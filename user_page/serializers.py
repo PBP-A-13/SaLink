@@ -1,5 +1,6 @@
 from django.contrib.auth.models import User
 from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from .models import UserProfile
@@ -7,18 +8,29 @@ from .models import UserProfile
 
 class RegisterSerializer(serializers.ModelSerializer):
     email = serializers.EmailField(required=True)
-    password = serializers.CharField(
-        write_only=True,
-        min_length=8,
-    )
+    password = serializers.CharField(write_only=True)
 
     class Meta:
         model = User
         fields = ['username', 'email', 'password']
 
-    def validate_password(self, value):
-        validate_password(value)
-        return value
+    def validate(self, attrs):
+        user = User(
+            username=attrs.get('username', ''),
+            email=attrs.get('email', ''),
+        )
+
+        try:
+            validate_password(
+                attrs['password'],
+                user=user,
+            )
+        except DjangoValidationError as error:
+            raise serializers.ValidationError({
+                'password': error.messages
+            })
+
+        return attrs
 
     def create(self, validated_data):
         user = User.objects.create_user(
@@ -27,6 +39,7 @@ class RegisterSerializer(serializers.ModelSerializer):
             password=validated_data['password'],
         )
         return user
+
 
 
 class UserProfileSerializer(serializers.ModelSerializer):
