@@ -611,6 +611,71 @@ class ChatThreadTests(TestCase):
 		self.assertFalse(ItemChatMessage.objects.exists())
 
 
+class SalingBeliActivityApiTests(TestCase):
+	def setUp(self):
+		self.seller = User.objects.create_user(username='seller', password='test-password')
+		self.buyer = User.objects.create_user(username='buyer', password='test-password')
+		self.stranger = User.objects.create_user(username='stranger', password='test-password')
+		self.item = ItemListing.objects.create(
+			user=self.seller,
+			title='Kalkulator',
+			description='Kalkulator saintifik',
+			price=50000,
+			payout_account_number='1234567890',
+			status=ItemListing.Status.RESERVED,
+		)
+		self.order = TransactionOrder.objects.create(
+			item=self.item,
+			buyer=self.buyer,
+			seller=self.seller,
+			agreed_price=45000,
+		)
+		self.conversation = Conversation.objects.create(
+			item=self.item,
+			buyer=self.buyer,
+			seller=self.seller,
+		)
+		ItemChatMessage.objects.create(
+			conversation=self.conversation,
+			item=self.item,
+			sender=self.buyer,
+			recipient=self.seller,
+			message='Pesanan saya sudah dibuat.',
+		)
+		unrelated_item = ItemListing.objects.create(
+			user=self.stranger,
+			title='Barang lain',
+			description='Tidak terkait',
+		)
+		TransactionOrder.objects.create(
+			item=unrelated_item,
+			buyer=self.stranger,
+			seller=self.stranger,
+			agreed_price=0,
+		)
+
+	def test_token_user_can_load_own_orders_and_chat_threads_only(self):
+		token = Token.objects.create(user=self.buyer)
+		response = Client().get(
+			reverse('saling_beli:user-activity'),
+			HTTP_AUTHORIZATION=f'Token {token.key}',
+		)
+		data = response.json()
+
+		self.assertEqual(response.status_code, 200)
+		self.assertEqual(len(data['orders']), 1)
+		self.assertEqual(data['orders'][0]['id'], str(self.order.id))
+		self.assertTrue(data['orders'][0]['is_buyer'])
+		self.assertEqual(data['orders'][0]['item']['id'], str(self.item.id))
+		self.assertEqual(len(data['chats']), 1)
+		self.assertEqual(data['chats'][0]['peer_id'], self.seller.id)
+		self.assertEqual(data['chats'][0]['last_message'], 'Pesanan saya sudah dibuat.')
+
+	def test_activity_requires_login(self):
+		response = self.client.get(reverse('saling_beli:user-activity'))
+		self.assertEqual(response.status_code, 401)
+
+
 class NotificationStreamTests(TestCase):
 	def setUp(self):
 		self.user = User.objects.create_user(username='pembeli', password='test-password')
